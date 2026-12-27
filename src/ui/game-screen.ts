@@ -43,8 +43,6 @@ export function createGameScreen(
   let score = 0;
   let combo = 0;
   let reverseMix = 0;
-  let lastFlip = false;
-  let lastFlipWarn = false;
   let prevBeatInt = -1;
   let lastColorWaveBeat = -10;
   let wasPrism = false;
@@ -173,19 +171,6 @@ export function createGameScreen(
     reverseMix += (targetReverse - reverseMix) * Math.min(1, dt * 5);
 
 
-    // переворот экрана
-    if (ms.flip !== lastFlip) {
-      lastFlip = ms.flip;
-      root.classList.toggle('is-flipped', ms.flip);
-    }
-
-    const flipWarnNow = ms.flipWarn > 0.05;
-    if (flipWarnNow !== lastFlipWarn) {
-      lastFlipWarn = flipWarnNow;
-      root.classList.toggle('is-flip-warn', flipWarnNow);
-    }
-
-
     // позиционирование нот
     for (const rn of notes) {
       if (rn.hit) continue;
@@ -261,7 +246,11 @@ export function createGameScreen(
     const chroma = Math.min(1, ms.prism * 0.9 + ms.flipWarn * 0.5);
     const glitch = Math.min(1, ms.glitchBoost + ms.prism * 0.4);
 
-    renderer.render(nowMs / 1000, beat, energy, dt, { glitch, bassPump, radialBlur, chroma, });
+    renderer.render(nowMs / 1000, beat, energy, dt, {
+      glitch, bassPump, radialBlur,
+      chroma, flip: ms.flip,
+      flipWarn: ms.flipWarn,
+    });
 
 
     if (nowMs < duration + 800) raf = requestAnimationFrame(loop);

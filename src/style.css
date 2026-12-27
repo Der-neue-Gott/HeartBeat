@@ -172,16 +172,7 @@ html, body, #app {
   inset: 0;
   overflow: hidden;
   background: var(--bg-deep);
-  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
   touch-action: none;
-}
-
-.game-root.is-flipped {
-  transform: scaleY(-1);
-}
-
-.game-root.is-flip-warn {
-  box-shadow: inset 0 0 90px rgba(255, 0, 224, 0.45);
 }
 
 .game-canvas-mount {

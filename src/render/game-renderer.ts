@@ -32,6 +32,8 @@ export interface RenderFx {
   bassPump: number;
   radialBlur: number;
   chroma: number;
+  flip: boolean;
+  flipWarn: number;
 }
 
 
@@ -41,26 +43,76 @@ class RadialPulseEffect extends Effect {
       'RadialPulseEffect',
       `
         uniform float uStrength;
-        void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
-          if (uStrength < 0.001) {
-            outputColor = inputColor;
-            return;
+        uniform float uFlipFold;
+        uniform float uFlipMirror;
+        uniform float uFlipWarn;
+        uniform float uTime;
+
+        vec4 sampleWithRadialBlur(const in vec2 uv, const in float strength) {
+          if (strength < 0.001) {
+            return texture2D(inputBuffer, uv);
           }
           vec2 center = vec2(0.5);
           vec2 dir = uv - center;
           vec4 sum = vec4(0.0);
           for (int i = 0; i < 4; i++) {
             float t = float(i) / 3.0;
-            float scale = 1.0 - uStrength * 0.12 * t;
+            float scale = 1.0 - strength * 0.12 * t;
             sum += texture2D(inputBuffer, center + dir * scale);
           }
-          outputColor = sum / 4.0;
+          return sum / 4.0;
+        }
+
+        void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+          if (uFlipFold > 0.995 && uFlipMirror < 0.5 && uStrength < 0.001 && uFlipWarn < 0.001) {
+            outputColor = inputColor;
+            return;
+          }
+
+          float fold = clamp(uFlipFold, 0.002, 1.0);
+          float distY = abs(uv.y - 0.5);
+          float halfBand = 0.5 * fold;
+
+          float localY = 0.5 + (uv.y - 0.5) / fold;
+          if (uFlipMirror > 0.5) {
+            localY = 1.0 - localY;
+          }
+          vec2 sceneUv = vec2(uv.x, clamp(localY, 0.0, 1.0));
+          vec4 sceneCol = sampleWithRadialBlur(sceneUv, uStrength);
+
+          float edgeDist = max(0.0, distY - halfBand);
+          float core = exp(-edgeDist * 42.0);
+          float halo = exp(-edgeDist * 11.0);
+
+          float scan = 0.85 + 0.15 * sin(uv.x * 70.0 + uTime * 35.0);
+          vec3 cyan = vec3(0.0, 0.94, 1.0);
+          vec3 magenta = vec3(1.0, 0.0, 0.88);
+          vec3 beamCol = (vec3(1.0, 0.98, 1.0) * core * 1.8 + (cyan * 0.55 + magenta * 0.45) * halo * 1.2) * scan;
+
+          float insideMask = 1.0 - smoothstep(halfBand - 0.012, halfBand + 0.008, distY);
+          vec3 col = mix(beamCol, sceneCol.rgb, insideMask);
+
+          float sd = (distY - halfBand) * 38.0;
+          float seam = exp(-sd * sd);
+          col += vec3(0.7, 0.95, 1.0) * seam * (1.0 - fold) * 1.4;
+
+          if (uFlipWarn > 0.001) {
+            float edge = smoothstep(0.40, 0.5, abs(uv.y - 0.5));
+            float pulse = 0.6 + 0.4 * sin(uTime * 18.0);
+            col += (cyan * 0.6 + magenta * 0.4) * edge * uFlipWarn * pulse * 0.55;
+          }
+
+          outputColor = vec4(col, 1.0);
         }
       `,
       {
         attributes: EffectAttribute.CONVOLUTION,
         uniforms: new Map<string, THREE.Uniform<number>>([
           ['uStrength', new THREE.Uniform(0)],
+          ['uFlipFold', new THREE.Uniform(1)],
+          ['uFlipMirror', new THREE.Uniform(0)],
+          ['uFlipWarn', new THREE.Uniform(0)],
+          ['uTime', new THREE.Uniform(0)],
         ]),
       }
     );
@@ -102,6 +154,14 @@ export class GameRenderer {
   private readonly whiteColor = new THREE.Color(1, 1, 1);
   private waveActive = false;
   private waveRadius = 3.0;
+
+  // состояния переворота
+  private flipMirror = false;
+  private flipFold = 1;
+  private flipAnimTime = -1;
+  private flipPhase: 'collapse' | 'expand' = 'collapse';
+  private targetFlip = false;
+  private pendingFlip = false;
 
 
   constructor(container: HTMLElement) {
@@ -444,6 +504,54 @@ export class GameRenderer {
       }
     }
 
+
+    // плавный CRT-переворот: сжатие в луч - смена зеркала - разлёт
+    if (fx.flip !== this.targetFlip) {
+      this.targetFlip = fx.flip;
+      this.pendingFlip = fx.flip;
+      if (this.flipAnimTime < 0) {
+        this.flipAnimTime = 0;
+        this.flipPhase = 'collapse';
+      }
+    }
+
+    let fold = 1;
+    if (this.flipAnimTime >= 0) {
+      this.flipAnimTime += dt;
+      if (this.flipPhase === 'collapse') {
+        const dur = 0.22;
+        const t = Math.min(1, this.flipAnimTime / dur);
+        fold = 1 - t * t;
+
+        if (t >= 1) {
+          this.flipMirror = this.pendingFlip;
+          this.triggerColorWave();
+          this.shakeCamera(1.8);
+          this.flipPhase = 'expand';
+          this.flipAnimTime = 0;
+          fold = 0;
+        }
+      } else {
+        const dur = 0.28;
+        const t = Math.min(1, this.flipAnimTime / dur);
+        fold = 1 - Math.pow(1 - t, 3);
+        if (t >= 1) {
+          this.flipAnimTime = -1;
+          fold = 1;
+
+          if (this.pendingFlip !== this.targetFlip) {
+            this.flipAnimTime = 0;
+            this.flipPhase = 'collapse';
+          }
+        }
+      }
+    } else if (fx.flipWarn > 0.01) {
+      const pulse = 0.5 + 0.5 * Math.sin(beat * Math.PI * 2);
+      fold = 1 - fx.flipWarn * (0.06 + 0.04 * pulse);
+    }
+    this.flipFold = fold;
+
+
     const u = this.bgMat.uniforms;
     u.uTime.value = timeSec;
     u.uBeat.value = beat;
@@ -477,8 +585,22 @@ export class GameRenderer {
       this.glitch.maxDelay = 9999;
     }
 
-    const pulseUniform = this.radialPulse.uniforms.get('uStrength');
-    if (pulseUniform) pulseUniform.value = fx.radialBlur;
+    
+    const pulseUniforms = this.radialPulse.uniforms;
+    const uStrength = pulseUniforms.get('uStrength');
+    if (uStrength) uStrength.value = fx.radialBlur;
+
+    const uFold = pulseUniforms.get('uFlipFold');
+    if (uFold) uFold.value = this.flipFold;
+
+    const uMirror = pulseUniforms.get('uFlipMirror');
+    if (uMirror) uMirror.value = this.flipMirror ? 1 : 0;
+
+    const uWarn = pulseUniforms.get('uFlipWarn');
+    if (uWarn) uWarn.value = fx.flipWarn;
+
+    const uTime = pulseUniforms.get('uTime');
+    if (uTime) uTime.value = timeSec;
 
 
     // вспышки
