@@ -150,6 +150,15 @@ export function createGameScreen(
   clock.start(track.buffer);
 
 
+  const renderFx = {
+    glitch: 0,
+    bassPump: 0,
+    radialBlur: 0,
+    chroma: 0,
+    flip: false,
+    flipWarn: 0,
+  };
+
   const loop = (nowPerf: number) => {
     const HIT_Y = renderer.hitY;
     const TOP_Y = renderer.topY;
@@ -246,11 +255,15 @@ export function createGameScreen(
     const chroma = Math.min(1, ms.prism * 0.9 + ms.flipWarn * 0.5);
     const glitch = Math.min(1, ms.glitchBoost + ms.prism * 0.4);
 
-    renderer.render(nowMs / 1000, beat, energy, dt, {
-      glitch, bassPump, radialBlur,
-      chroma, flip: ms.flip,
-      flipWarn: ms.flipWarn,
-    });
+    
+    renderFx.glitch = glitch;
+    renderFx.bassPump = bassPump;
+    renderFx.radialBlur = radialBlur;
+    renderFx.chroma = chroma;
+    renderFx.flip = ms.flip;
+    renderFx.flipWarn = ms.flipWarn;
+
+    renderer.render(nowMs / 1000, beat, energy, dt, renderFx);
 
 
     if (nowMs < duration + 800) raf = requestAnimationFrame(loop);

@@ -130,8 +130,10 @@ export class GameRenderer {
   private composer: EffectComposer;
   private bloom: BloomEffect;
   private glitch: GlitchEffect;
+  private glitchPass!: EffectPass;
   private chroma: ChromaticAberrationEffect;
   private radialPulse: RadialPulseEffect;
+  private pulsePass!: EffectPass;
 
   private bgMat: THREE.ShaderMaterial;
   private hitLine: THREE.Mesh;
@@ -164,6 +166,24 @@ export class GameRenderer {
   private pendingFlip = false;
 
 
+  // общая геометрия всех нот
+  private readonly noteRingGeometry = new THREE.RingGeometry(1.15, 1.85, 32);
+  private readonly noteCoreGeometry = new THREE.CircleGeometry(0.95, 24);
+
+  // общий материал центральной части
+  private readonly noteCoreMaterial =
+  new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  // материалы внешних колец по цветам
+  private readonly noteRingMaterials = new Map<number, THREE.MeshBasicMaterial>();
+
+
   constructor(container: HTMLElement) {
     this.container = container;
     const canvas = document.createElement('canvas');
@@ -176,8 +196,11 @@ export class GameRenderer {
       powerPreference: 'high-performance',
     });
 
-    const isMobile = window.innerWidth < 768;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.25 : 2));
+    // определение мобилки, оптимизация обрабатываемых px
+    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
+    const maxPixelRatio = isTouchDevice ? 1.25 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
+
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
     this.scene = new THREE.Scene();
@@ -344,13 +367,14 @@ export class GameRenderer {
 
     this.bloom = new BloomEffect({
       mipmapBlur: true,
+      levels: 5,
       luminanceThreshold: 0.2,
       luminanceSmoothing: 0.85,
       intensity: 1.65,
     });
 
     this.glitch = new GlitchEffect({
-      delay: new THREE.Vector2(9999, 9999),
+      delay: new THREE.Vector2(0, 0),
       duration: new THREE.Vector2(0.12, 0.3),
       strength: new THREE.Vector2(0.08, 0.18),
       columns: 0.04,
@@ -373,19 +397,41 @@ export class GameRenderer {
     const mainPass = new EffectPass(this.camera, this.bloom, this.chroma, vignette, noise);
 
     // эффект, трансформирующий UV (glitch)
-    const glitchPass = new EffectPass(this.camera, this.glitch);
-
-    const pulsePass = new EffectPass(this.camera, this.radialPulse);
+    this.glitchPass = new EffectPass(this.camera, this.glitch);
+    this.pulsePass = new EffectPass(this.camera, this.radialPulse);
+    this.glitchPass.enabled = false;
+    this.pulsePass.enabled = true;
 
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(mainPass);
-    this.composer.addPass(glitchPass);
-    this.composer.addPass(pulsePass);
+    this.composer.addPass(this.glitchPass);
+    this.composer.addPass(this.pulsePass);
 
 
     this.resize();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
+  }
+
+
+  // метод получения материала
+  private getNoteRingMaterial(color: number): THREE.MeshBasicMaterial {
+    let material = this.noteRingMaterials.get(color);
+
+    if (!material) {
+      material = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+
+      this.noteRingMaterials.set(color, material);
+    }
+
+    return material;
   }
 
 
@@ -418,52 +464,37 @@ export class GameRenderer {
     const group = new THREE.Group();
     const color = note.band === 'bass' ? 0x00f0ff : note.band === 'high' ? 0x7c00ff : 0xff00e0;
 
+    // общая геометрия и материал
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.15, 1.85, 32),
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
+      this.noteRingGeometry,
+      this.getNoteRingMaterial(color)
     );
 
     const core = new THREE.Mesh(
-      new THREE.CircleGeometry(0.95, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
+      this.noteCoreGeometry,
+      this.noteCoreMaterial
     );
 
     group.add(ring, core);
+
     const laneX = LANE_X[note.lane as 0 | 1 | 2] ?? 0;
     group.position.set(laneX, hitY, 0.5);
 
     const scale = 0.75 + note.strength * 0.55;
     group.scale.setScalar(scale);
+
     this.scene.add(group);
 
-    return { data: note, hit: false, missed: false, mesh: group };
+    return {
+      data: note, hit: false,
+      missed: false, mesh: group,
+    };
   }
 
 
   removeNote(rn: RenderNote) {
     this.scene.remove(rn.mesh);
-
-    rn.mesh.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
-      }
-    });
+    rn.mesh.clear();
   }
 
 
@@ -574,16 +605,8 @@ export class GameRenderer {
     
     this.bloom.intensity = 1.55 + Math.sin(beat * Math.PI * 2) * 0.25 + energy * 0.5 + fx.chroma * 0.35;
 
-    const ca = 0.0012 + fx.glitch * 0.006 + fx.chroma * 0.009;
+    const ca = fx.glitch * 0.006 + fx.chroma * 0.009;
     this.chroma.offset.set(ca, ca);
-
-    if (fx.glitch > 0.05) {
-      this.glitch.minDelay = 0;
-      this.glitch.maxDelay = 0;
-    } else {
-      this.glitch.minDelay = 9999;
-      this.glitch.maxDelay = 9999;
-    }
 
     
     const pulseUniforms = this.radialPulse.uniforms;
@@ -630,6 +653,9 @@ export class GameRenderer {
     }
     this.camera.position.z = this.baseCameraZ - fx.bassPump * 5.0;
 
+    // glitch работает только во время модификатора
+    this.glitchPass.enabled = fx.glitch > 0.05;
+
     this.composer.render();
   }
 
@@ -666,6 +692,18 @@ export class GameRenderer {
   dispose() {
     this.ro.disconnect();
     this.composer.dispose();
+
+    // общие ресурсы нот
+    this.noteRingGeometry.dispose();
+    this.noteCoreGeometry.dispose();
+    this.noteCoreMaterial.dispose();
+
+    for (const material of this.noteRingMaterials.values()) {
+      material.dispose();
+    }
+
+    this.noteRingMaterials.clear();
+
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

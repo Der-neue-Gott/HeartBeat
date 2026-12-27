@@ -52,8 +52,10 @@ export class ModifierScheduler {
   }
 
   update(beat: number, progress: number) {
-    // убираем истёкшие
-    this.active = this.active.filter((m) => beat < m.endBeat);
+    // убираем истёкшие без создания нового массива
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      if (beat >= this.active[i].endBeat) this.active.splice(i, 1);
+    }
 
     // шанс запуска растет с прогрессом трека
     const chance = 0.08 + progress * 0.22;
