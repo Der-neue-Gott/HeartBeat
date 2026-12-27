@@ -1,7 +1,6 @@
 import './style.css';
 import { createLoginScreen } from './ui/login-screen';
 import { pickAndAnalyzeTrack } from './audio/audio-engine';
-import { createLoadingScreen } from './ui/loading-screen';
 import { createGameScreen } from './ui/game-screen';
 
 
@@ -35,18 +34,10 @@ function showLogin() {
 
         cleanupTrack = track.dispose;
         app.innerHTML = '';
-        app.appendChild(createLoadingScreen(
-          track,
-          () => {
-              app.innerHTML = '';
-              app.appendChild(
-                createGameScreen(track, () => {
-                  showLogin();
-                })
-              );
-            },
-            () => showLogin()
-          )
+        app.appendChild(
+          createGameScreen(track, () => {
+            showLogin();
+          })
         );
       } catch (err) {
         progressEl.remove();

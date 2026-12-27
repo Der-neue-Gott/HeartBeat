@@ -49,12 +49,12 @@ class RadialPulseEffect extends Effect {
           vec2 center = vec2(0.5);
           vec2 dir = uv - center;
           vec4 sum = vec4(0.0);
-          for (int i = 0; i < 8; i++) {
-            float t = float(i) / 7.0;
+          for (int i = 0; i < 4; i++) {
+            float t = float(i) / 3.0;
             float scale = 1.0 - uStrength * 0.12 * t;
             sum += texture2D(inputBuffer, center + dir * scale);
           }
-          outputColor = sum / 8.0;
+          outputColor = sum / 4.0;
         }
       `,
       {
@@ -99,6 +99,7 @@ export class GameRenderer {
   private prevColorA = new THREE.Color('#00f0ff');
   private prevColorB = new THREE.Color('#ff00e0');
   private waveColor = new THREE.Color('#ffffff');
+  private readonly whiteColor = new THREE.Color(1, 1, 1);
   private waveActive = false;
   private waveRadius = 3.0;
 
@@ -115,7 +116,8 @@ export class GameRenderer {
       powerPreference: 'high-performance',
     });
 
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const isMobile = window.innerWidth < 768;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.25 : 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
     this.scene = new THREE.Scene();
@@ -288,7 +290,7 @@ export class GameRenderer {
     });
 
     this.glitch = new GlitchEffect({
-      delay: new THREE.Vector2(2.5, 5),
+      delay: new THREE.Vector2(9999, 9999),
       duration: new THREE.Vector2(0.12, 0.3),
       strength: new THREE.Vector2(0.08, 0.18),
       columns: 0.04,
@@ -346,7 +348,7 @@ export class GameRenderer {
     this.currentColorA.setHSL(newHueA, 0.95, 0.55);
     this.currentColorB.setHSL(newHueB, 0.95, 0.55);
 
-    this.waveColor.copy(this.currentColorA).lerp(new THREE.Color('#ffffff'), 0.45);
+    this.waveColor.copy(this.currentColorA).lerp(this.whiteColor, 0.45);
     this.waveRadius = 0;
     this.waveActive = true;
   }
@@ -466,6 +468,14 @@ export class GameRenderer {
 
     const ca = 0.0012 + fx.glitch * 0.006 + fx.chroma * 0.009;
     this.chroma.offset.set(ca, ca);
+
+    if (fx.glitch > 0.05) {
+      this.glitch.minDelay = 0;
+      this.glitch.maxDelay = 0;
+    } else {
+      this.glitch.minDelay = 9999;
+      this.glitch.maxDelay = 9999;
+    }
 
     const pulseUniform = this.radialPulse.uniforms.get('uStrength');
     if (pulseUniform) pulseUniform.value = fx.radialBlur;

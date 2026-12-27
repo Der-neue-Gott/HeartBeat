@@ -2,6 +2,15 @@
 import type { NoteEvent, TrackAnalysis } from "./chart";
 
 
+const CHORD_PAIRS: ReadonlyArray<readonly [0 | 1 | 2, 0 | 1 | 2]> = [
+  [0, 1],
+  [1, 2],
+  [0, 2],
+];
+
+const laneToBand = (lane: number): NoteEvent['band'] => lane === 0 ? 'bass' : lane === 1 ? 'mid' : 'high';
+
+
 export function generatePlayableChart(analysis: TrackAnalysis): NoteEvent[] {
   const bpm = analysis.bpm >= 70 && analysis.bpm <= 190 ? analysis.bpm : 120;
   const beatMs = 60000 / bpm;
@@ -23,31 +32,68 @@ export function generatePlayableChart(analysis: TrackAnalysis): NoteEvent[] {
   const chart: NoteEvent[] = [];
   let lastTime = -Infinity;
   let lastLane = -1;
+  let lastWasChord = false;
+  let lastPairIdx = -1;
 
 
   for (const n of raw) {
     if (n.strength < threshold) continue;
     if (n.timeMs - lastTime < minGapMs) continue;
 
-    // полоса -> дорожка; если та же дорожка подряд, сдвигаем
-    let lane = n.band === 'bass' ? 0 : n.band === 'mid' ? 1 : 2;
-    if (lane === lastLane) lane = (lane + 1) % 3;
-
     // мягкое локальное квантование (+-25мс максимум), без накопления дрейфа
     const nearestGrid = Math.round((n.timeMs - leadInMs) / beatMs) * beatMs + leadInMs;
     const timeMs = Math.abs(n.timeMs - nearestGrid) <= 25 ? nearestGrid : n.timeMs;
-
     if (timeMs - lastTime < minGapMs) continue;
 
-    chart.push({
-      timeMs: Math.round(timeMs),
-      lane,
-      strength: n.strength,
-      band: n.band,
-    });
+    const progress = timeMs / analysis.durationMs;
+
+    // одиночная нота: без повтора той же дорожки подряд
+    let lane = n.band === 'bass' ? 0 : n.band === 'mid' ? 1 : 2;
+    if (lane === lastLane) lane = (lane + 1) % 3;
+
+    // шанс двойной ноты
+    const chordChance = 0.14 + progress * 0.12;
+    const canChord =
+      chart.length >= 4 &&
+      !lastWasChord &&
+      timeMs > leadInMs + beatMs * 4;
+    const makeChord = canChord && Math.random() < chordChance;
+
+    if (makeChord) {
+      // выбираем случайную пару, не повторяя предыдущую подряд
+      let pairIdx = Math.floor(Math.random() * CHORD_PAIRS.length);
+      if (pairIdx === lastPairIdx) pairIdx = (pairIdx + 1) % CHORD_PAIRS.length;
+      lastPairIdx = pairIdx;
+
+      const [a, b] = CHORD_PAIRS[pairIdx];
+      chart.push(
+        {
+          timeMs: Math.round(timeMs),
+          lane: a,
+          strength: Math.max(0.6, n.strength),
+          band: laneToBand(a),
+        },
+        {
+          timeMs: Math.round(timeMs),
+          lane: b,
+          strength: Math.max(0.6, n.strength * 0.95),
+          band: laneToBand(b),
+        }
+      );
+      lastLane = b;
+      lastWasChord = true;
+    } else {
+      chart.push({
+        timeMs: Math.round(timeMs),
+        lane,
+        strength: n.strength,
+        band: n.band,
+      });
+      lastLane = lane;
+      lastWasChord = false;
+    }
 
     lastTime = timeMs;
-    lastLane = lane;
   }
 
 

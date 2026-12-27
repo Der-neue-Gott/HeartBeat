@@ -43,6 +43,8 @@ export function createGameScreen(
   let score = 0;
   let combo = 0;
   let reverseMix = 0;
+  let lastFlip = false;
+  let lastFlipWarn = false;
   let prevBeatInt = -1;
   let lastColorWaveBeat = -10;
   let wasPrism = false;
@@ -58,19 +60,14 @@ export function createGameScreen(
 
   const tryHit = (pointerX?: number, keyLane?: number) => {
     const nowMs = clock.getTimeMs();
-    const ms = mods.state;
 
     // определяем дорожку: клавиша либо координата нажатия по ширине экрана
     let tappedLane: number;
     if (keyLane !== undefined) {
       tappedLane = keyLane;
-      // если экран перевёрнут, визуальные лево / право меняются местами
-      if (ms.flip) tappedLane = 2 - tappedLane;
     } else if (pointerX !== undefined) {
-      const rect = root.getBoundingClientRect();
-      const relX = (pointerX - rect.left) / rect.width;
+      const relX = pointerX / window.innerWidth;
       tappedLane = relX < 1 / 3 ? 0 : relX < 2 / 3 ? 1 : 2;
-      if (ms.flip) tappedLane = 2 - tappedLane;
     } else tappedLane = 1;
 
 
@@ -176,9 +173,17 @@ export function createGameScreen(
     reverseMix += (targetReverse - reverseMix) * Math.min(1, dt * 5);
 
 
-    // переворот экрана через CSS
-    root.classList.toggle('is-flipped', ms.flip);
-    root.classList.toggle('is-flip-warn', ms.flipWarn > 0.05);
+    // переворот экрана
+    if (ms.flip !== lastFlip) {
+      lastFlip = ms.flip;
+      root.classList.toggle('is-flipped', ms.flip);
+    }
+
+    const flipWarnNow = ms.flipWarn > 0.05;
+    if (flipWarnNow !== lastFlipWarn) {
+      lastFlipWarn = flipWarnNow;
+      root.classList.toggle('is-flip-warn', flipWarnNow);
+    }
 
 
     // позиционирование нот

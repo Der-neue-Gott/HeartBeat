@@ -113,7 +113,7 @@ export class ModifierScheduler {
       minDur: number;
       maxDur: number;
     }> = [
-      { id: 'flip', label: 'ПЕРЕВОРОТ', warn: 1.25, minDur: 2.5, maxDur: 3.5 },
+      { id: 'flip', label: 'ПЕРЕВОРОТ', warn: 1.5, minDur: 4, maxDur: 8 },
       { id: 'reverse', label: 'РЕВЕРС ПОЛЁТА', minDur: 3, maxDur: 5 },
       { id: 'wobble', label: 'ВОЛНА СКОРОСТИ', minDur: 3, maxDur: 5 },
       { id: 'bassPump', label: 'САБВУФЕР', minDur: 2, maxDur: 3 },
