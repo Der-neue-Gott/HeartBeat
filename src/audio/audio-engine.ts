@@ -14,10 +14,13 @@ export interface LoadedTrack {
 
 
 // вызывается прямо внутри click на кнопке (важно для iOS / TG WebView)
+let sharedCtx: AudioContext | null = null;
+
 export function createUnlockedAudioContext(): AudioContext {
-  const ctx = new AudioContext();
-  if(ctx.state === 'suspended') void ctx.resume();
-  return ctx;
+  if (!sharedCtx) sharedCtx = new AudioContext();
+  if (sharedCtx.state === 'suspended') void sharedCtx.resume();
+
+  return sharedCtx;
 }
 
 
@@ -124,6 +127,7 @@ function pickFile(): Promise<File | null> {
     input.type = 'file';
     input.accept = 'audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,.mp3,.wav,.m4a,.aac,.ogg,.flac';
     input.style.display = 'none';
+    
     document.body.appendChild(input);
 
     let settled = false;
@@ -134,12 +138,33 @@ function pickFile(): Promise<File | null> {
       resolve(file);
     };
 
-    input.onchange = () => finish(input.files?.[0] ?? null);
+
+    input.addEventListener('change', () => {
+      finish(input.files?.[0] ?? null);
+    });
+
+    input.addEventListener('cancel', () => {
+      finish(null);
+    });
+
+
+    const onReturn = () => {
+      if (settled) return;
+      window.setTimeout(() => {
+        if (settled) return;
+
+        if (input.files && input.files.length > 0) finish(input.files[0]);
+        else finish(null);
+      }, 600);
+    };
 
     // если диалог закрыт без выбора
-    window.addEventListener('focus', () => {
-      window.setTimeout(() => finish(input.files?.[0] ?? null), 300);
-    }, { once: true });
+    window.addEventListener('focus', onReturn, { once: true });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') onReturn();
+      }, { once: true }
+    );
 
     input.click();
   });

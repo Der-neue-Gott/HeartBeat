@@ -34,7 +34,6 @@ function showLogin() {
         `;
       });
 
-      progressEl.remove();
       if(!track) return;
 
       cleanupLogin?.();
@@ -51,6 +50,8 @@ function showLogin() {
       progressEl.remove();
       console.error('Ошибка анализа трека:', err);
       alert('Не удалось декодировать аудиофайл');
+    } finally {
+      progressEl.remove();
     }
   });
 
