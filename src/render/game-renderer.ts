@@ -483,7 +483,7 @@ export class GameRenderer {
     const scale = 0.75 + note.strength * 0.55;
     group.scale.setScalar(scale);
 
-    this.scene.add(group);
+    group.visible = false;
 
     return {
       data: note, hit: false,
@@ -492,9 +492,14 @@ export class GameRenderer {
   }
 
 
+  addNote(rn: RenderNote) {
+    rn.mesh.visible = true;
+    this.scene.add(rn.mesh);
+  }
+
   removeNote(rn: RenderNote) {
     this.scene.remove(rn.mesh);
-    rn.mesh.clear();
+    rn.mesh.visible = false;
   }
 
 

@@ -37,8 +37,11 @@ export function createGameScreen(
   const clock = new AudioClock(track.ctx);
   const mods = new ModifierScheduler();
 
-  const chart = generatePlayableChart(track.analysis);
+  const chart = generatePlayableChart(track.analysis).slice().sort((a, b) => a.timeMs - b.timeMs);
   const notes: RenderNote[] = chart.map((n) => renderer.createNote(n, renderer.hitY));
+  // только ноты, которые приближаются к линии
+  const activeNotes: RenderNote[] = [];
+  let nextNoteIndex = 0;
 
   let score = 0;
   let combo = 0;
@@ -72,7 +75,7 @@ export function createGameScreen(
     let best: RenderNote | null = null;
     let bestDelta = Infinity;
 
-    for (const n of notes) {
+    for (const n of activeNotes) {
       if (n.hit || n.missed) continue;
       if (n.data.lane !== tappedLane) continue; // тап не по той дорожке - мимо
       const delta = Math.abs(n.data.timeMs - nowMs);
@@ -181,47 +184,66 @@ export function createGameScreen(
 
 
     // позиционирование нот
-    for (const rn of notes) {
-      if (rn.hit) continue;
+    while(
+      nextNoteIndex < notes.length &&
+      notes[nextNoteIndex].data.timeMs - nowMs <= APPROACH_MS
+    ) {
+      const rn = notes[nextNoteIndex++];
+
+      if (!rn.hit && !rn.missed) {
+        renderer.addNote(rn);
+        activeNotes.push(rn);
+      }
+    }
+
+    // обновляем только находящиеся в сцене ноты
+    for (let i = activeNotes.length - 1; i >= 0; i--) {
+      const rn = activeNotes[i];
+
+      // попавшие ноты убираем из сцены
+      if (rn.hit || rn.missed) {
+        renderer.removeNote(rn);
+        activeNotes.splice(i, 1);
+        continue;
+      }
 
       const timeToHit = rn.data.timeMs - nowMs;
       const p = timeToHit / APPROACH_MS; // 1 - появилась, 0 - на линии
 
-      if (!rn.missed && timeToHit < -150) {
+      // пропуск ноты
+      if (timeToHit < -150) {
         rn.missed = true;
-        rn.mesh.visible = false;
+
+        renderer.removeNote(rn);
+        activeNotes.splice(i, 1);
+
         combo = 0;
         comboEl.textContent = '0';
+
         showFeedback('MISS', 'miss');
         renderer.shakeCamera(0.5);
         continue;
       }
 
-      if (rn.missed) continue;
-
-
       // базовая позиция: сверху (TOP_Y) к линии (HIT_Y)
       const normalY = HIT_Y + p * (TOP_Y - HIT_Y);
 
-      // при реверсе нота летит с противоположной стороны (снизу)
+      // реверсия экрана
       const reversedY = HIT_Y - p * (TOP_Y - HIT_Y) * 0.85;
       let y = normalY + (reversedY - normalY) * reverseMix;
 
-      // взаимодействие со скоростью
+      // волна скорости
       if (ms.wobble) {
         y += Math.sin(nowMs * 0.012 + rn.data.timeMs * 0.01) * 5.5 * Math.min(1, Math.abs(p));
       }
-
       rn.mesh.position.y = y;
-
 
       // масштаб чуть растёт при приближении
       const baseScale = 0.75 + rn.data.strength * 0.55;
       const proximity = Math.max(0, Math.min(1, 1 - Math.abs(p) * 0.6));
       rn.mesh.scale.setScalar(baseScale * (0.85 + proximity * 0.35));
 
-
-      // прозрачность в самом начале/конце
+      // видимость
       rn.mesh.visible = p <= 1 && p > -0.25;
     }
 
