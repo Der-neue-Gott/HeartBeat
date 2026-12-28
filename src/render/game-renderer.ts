@@ -409,6 +409,12 @@ export class GameRenderer {
 
 
     this.resize();
+
+    // прогрев glitchpass до начала трека
+    this.glitchPass.enabled = true;
+    this.composer.render();
+    this.glitchPass.enabled = false;
+
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
   }
