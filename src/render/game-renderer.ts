@@ -159,6 +159,8 @@ export class GameRenderer {
   private baseCameraZ = 60;
 
   // цветовая волна фона
+  private readonly hslA = { h: 0, s: 0, l: 0 };
+  private readonly hslB = { h: 0, s: 0, l: 0 };
   private currentColorA = new THREE.Color('#00f0ff');
   private currentColorB = new THREE.Color('#ff00e0');
   private prevColorA = new THREE.Color('#00f0ff');
@@ -377,7 +379,7 @@ export class GameRenderer {
     this.composer = new EffectComposer(this.renderer);
 
     this.bloom = new BloomEffect({
-      mipmapBlur: true,
+      mipmapBlur: !isTouchDevice,
       levels: isTouchDevice ? 3 : 5,
       luminanceThreshold: 0.2,
       luminanceSmoothing: 0.85,
@@ -478,8 +480,8 @@ export class GameRenderer {
 
   // запуск волны смены цвета фона от центра к краям (импульс)
   triggerColorWave() {
-    const hslA = { h: 0, s: 0, l: 0 };
-    const hslB = { h: 0, s: 0, l: 0 };
+    const hslA = this.hslA;
+    const hslB = this.hslB;
     this.currentColorA.getHSL(hslA);
     this.currentColorB.getHSL(hslB);
 

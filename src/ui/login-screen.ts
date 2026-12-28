@@ -210,7 +210,7 @@ function createNote3D(container: HTMLElement): () => void {
 }
 
 
-export function createLoginScreen(onStart: (ctx: AudioContext) => void): HTMLElement {
+export function createLoginScreen(onStart: (ctx: AudioContext) => void): { element: HTMLElement; dispose: () => void } {
   const root = document.createElement('div');
   root.className = 'login-screen';
 
@@ -223,11 +223,12 @@ export function createLoginScreen(onStart: (ctx: AudioContext) => void): HTMLEle
     <button class="neon-btn" id="start-btn">Загрузить трек</button>
   `;
 
-  createNote3D(root.querySelector<HTMLDivElement>('.note-mount')!);
+  const disposeNote = createNote3D(root.querySelector<HTMLDivElement>('.note-mount')!);
+
   root.querySelector<HTMLButtonElement>('#start-btn')!.addEventListener('click', () => {
     const ctx = createUnlockedAudioContext();
     onStart(ctx);
   });
 
-  return root;
+  return { element: root, dispose: disposeNote };
 }
