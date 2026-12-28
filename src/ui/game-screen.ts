@@ -38,7 +38,6 @@ export function createGameScreen(
   const mods = new ModifierScheduler();
 
   const chart = generatePlayableChart(track.analysis).slice().sort((a, b) => a.timeMs - b.timeMs);
-  const notes: RenderNote[] = chart.map((n) => renderer.createNote(n, renderer.hitY));
   // только ноты, которые приближаются к линии
   const activeNotes: RenderNote[] = [];
   let nextNoteIndex = 0;
@@ -193,15 +192,14 @@ export function createGameScreen(
 
     // позиционирование нот
     while(
-      nextNoteIndex < notes.length &&
-      notes[nextNoteIndex].data.timeMs - nowMs <= APPROACH_MS
+      nextNoteIndex < chart.length &&
+      chart[nextNoteIndex].timeMs - nowMs <= APPROACH_MS
     ) {
-      const rn = notes[nextNoteIndex++];
+      const noteData = chart[nextNoteIndex++];
+      const rn = renderer.createNote(noteData, HIT_Y);
 
-      if (!rn.hit && !rn.missed) {
-        renderer.addNote(rn);
-        activeNotes.push(rn);
-      }
+      renderer.addNote(rn);
+      activeNotes.push(rn);
     }
 
     // обновляем только находящиеся в сцене ноты
