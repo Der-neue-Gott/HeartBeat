@@ -53,7 +53,12 @@ export function createGameScreen(
   let lastFrameTime = performance.now();
 
 
+  let lastFeedbackKey = '';
   const showFeedback = (text: string, cls: string) => {
+    const key = `${text}|${cls}`;
+    if (key === lastFeedbackKey) return;
+
+    lastFeedbackKey = key;
     feedbackEl.textContent = text;
     feedbackEl.className = `hit-feedback show ${cls}`;
   };
@@ -89,7 +94,8 @@ export function createGameScreen(
 
     if (!best || bestDelta > 145) {
       combo = 0;
-      comboEl.textContent = '0';
+      if (comboEl.textContent !== '0') comboEl.textContent = '0';
+
       renderer.shakeCamera(0.8);
       renderer.triggerHitFlash(0x7c00ff, tappedLane);
       showFeedback('MISS', 'miss');
@@ -114,8 +120,10 @@ export function createGameScreen(
       renderer.shakeCamera(0.6);
     }
 
-    scoreEl.textContent = String(score);
-    comboEl.textContent = String(combo);
+    const sStr = String(score);
+    if (scoreEl.textContent !== sStr) scoreEl.textContent = sStr;
+    const cStr = String(combo);
+    if (comboEl.textContent !== cStr) comboEl.textContent = cStr;
   };
 
 
@@ -218,7 +226,7 @@ export function createGameScreen(
         activeNotes.splice(i, 1);
 
         combo = 0;
-        comboEl.textContent = '0';
+        if (comboEl.textContent !== '0') comboEl.textContent = '0';
 
         showFeedback('MISS', 'miss');
         renderer.shakeCamera(0.5);

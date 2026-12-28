@@ -49,18 +49,23 @@ class RadialPulseEffect extends Effect {
         uniform float uTime;
 
         vec4 sampleWithRadialBlur(const in vec2 uv, const in float strength) {
-          if (strength < 0.001) {
-            return texture2D(inputBuffer, uv);
+          vec4 result = texture2D(inputBuffer, uv);
+
+          if (strength >= 0.001) {
+            vec2 center = vec2(0.5);
+            vec2 dir = uv - center;
+            vec4 sum = vec4(0.0);
+
+            for (int i = 0; i < 2; i++) {
+              float t = float(i);
+              float scale = 1.0 - strength * 0.12 * t;
+              sum += texture2D(inputBuffer, center + dir * scale);
+            }
+
+            result = sum / 2.0;
           }
-          vec2 center = vec2(0.5);
-          vec2 dir = uv - center;
-          vec4 sum = vec4(0.0);
-          for (int i = 0; i < 4; i++) {
-            float t = float(i) / 3.0;
-            float scale = 1.0 - strength * 0.12 * t;
-            sum += texture2D(inputBuffer, center + dir * scale);
-          }
-          return sum / 4.0;
+
+          return result;
         }
 
         void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
@@ -129,9 +134,13 @@ export class GameRenderer {
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer;
   private bloom: BloomEffect;
+
   private glitch: GlitchEffect;
   private glitchPass!: EffectPass;
+
   private chroma: ChromaticAberrationEffect;
+  private chromaPass!: EffectPass;
+
   private radialPulse: RadialPulseEffect;
   private pulsePass!: EffectPass;
 
@@ -145,6 +154,8 @@ export class GameRenderer {
   private container: HTMLElement;
   private ro: ResizeObserver;
   private shake = 0;
+  private lastW = 0;
+  private lastH = 0;
   private baseCameraZ = 60;
 
   // цветовая волна фона
@@ -198,7 +209,7 @@ export class GameRenderer {
 
     // определение мобилки, оптимизация обрабатываемых px
     const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
-    const maxPixelRatio = isTouchDevice ? 1.25 : 2;
+    const maxPixelRatio = isTouchDevice ? 1 : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
 
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -274,7 +285,7 @@ export class GameRenderer {
           float pulse = 0.5 + 0.5 * sin(uBeat * 6.28318);
 
           vec3 newCol = paletteCol(vUv, r, pulse, line, uColorA, uColorB);
-          vec3 oldCol = paletteCol(vUv, r, pulse, line, uPrevColorA, uPrevColorB);
+          vec3 oldCol = (uWaveRadius < 2.4) ? paletteCol(vUv, r, pulse, line, uPrevColorA, uPrevColorB) : newCol;
 
           float behind = uWaveRadius < 2.4
             ? 1.0 - smoothstep(uWaveRadius - 0.16, uWaveRadius + 0.16, r0)
@@ -367,7 +378,7 @@ export class GameRenderer {
 
     this.bloom = new BloomEffect({
       mipmapBlur: true,
-      levels: 5,
+      levels: isTouchDevice ? 3 : 5,
       luminanceThreshold: 0.2,
       luminanceSmoothing: 0.85,
       intensity: 1.65,
@@ -394,7 +405,10 @@ export class GameRenderer {
 
 
     // convolution-совместимые эффекты (bloom, chroma, vignette, noise)
-    const mainPass = new EffectPass(this.camera, this.bloom, this.chroma, vignette, noise);
+    const mainEffects = isTouchDevice ? [this.bloom, vignette] : [this.bloom, vignette, noise];
+    const mainPass = new EffectPass(this.camera, ...mainEffects);
+    this.chromaPass = new EffectPass(this.camera, this.chroma);
+    this.chromaPass.enabled = false;
 
     // эффект, трансформирующий UV (glitch)
     this.glitchPass = new EffectPass(this.camera, this.glitch);
@@ -404,16 +418,37 @@ export class GameRenderer {
 
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(mainPass);
+    this.composer.addPass(this.chromaPass);
     this.composer.addPass(this.glitchPass);
     this.composer.addPass(this.pulsePass);
 
-
     this.resize();
 
-    // прогрев glitchpass до начала трека
+
+    // прогрев материалов нот и вспышек + glitchpass до начала трека
+    const warmColors = [0x00f0ff, 0xff00e0, 0x7c00ff];
+    const warmGroups: THREE.Group[] = [];
+
+    for (const color of warmColors) {
+      const g = new THREE.Group();
+      g.add(
+        new THREE.Mesh(this.noteRingGeometry, this.getNoteRingMaterial(color)),
+        new THREE.Mesh(this.noteCoreGeometry, this.noteCoreMaterial)
+      );
+      g.position.set(0, this.hitY, 0.5);
+      this.scene.add(g);
+      warmGroups.push(g);
+    }
+
+    for (const m of this.flashPool) m.visible = true;
+
     this.glitchPass.enabled = true;
     this.composer.render();
     this.glitchPass.enabled = false;
+
+    for (const m of this.flashPool) m.visible = false;
+    for (const g of warmGroups) this.scene.remove(g);
+
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
@@ -618,6 +653,7 @@ export class GameRenderer {
 
     const ca = fx.glitch * 0.006 + fx.chroma * 0.009;
     this.chroma.offset.set(ca, ca);
+    this.chromaPass.enabled = ca > 0.0005;
 
     
     const pulseUniforms = this.radialPulse.uniforms;
@@ -674,6 +710,15 @@ export class GameRenderer {
   private resize() {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+
+    if (
+      this.lastW > 0 &&
+      Math.abs(w - this.lastW) <= 4 &&
+      Math.abs(h - this.lastH) <= 100
+    ) return;
+
+    this.lastW = w;
+    this.lastH = h;
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
 
