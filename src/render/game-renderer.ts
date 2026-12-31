@@ -246,7 +246,7 @@ export class GameRenderer {
       powerPreference: this.isLowQuality ? 'default' : 'high-performance',
     });
 
-    const maxPixelRatio = this.isLowQuality ? 0.7 : this.isTouchDevice ? 1 : 2;
+    const maxPixelRatio = this.isLowQuality ? 1 : this.isTouchDevice ? 1 : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
 
     this.renderer.toneMapping = this.isLowQuality ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
@@ -362,10 +362,7 @@ export class GameRenderer {
               float pulseW = 0.6 + 0.4 * sin(uTime * 18.0);
               col += (uColorA * 0.6 + uColorB * 0.4) * edge * uFlipWarn * pulseW * 0.6;
             }
-            if (uChroma > 0.05) {
-              col.r += sin(baseUv.y * 90.0 + uTime * 35.0) * uChroma * 0.1;
-              col.b += sin(baseUv.y * 90.0 - uTime * 35.0) * uChroma * 0.1;
-            }
+            if (uChroma > 0.05) col += (uColorA + uColorB) * 0.04 * uChroma;
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -538,7 +535,7 @@ export class GameRenderer {
 
     this.bgMat.uniforms.uLowQuality.value = 1;
     this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.7));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
 
     this.applyPlayfieldY();
     this.resize(true);
@@ -655,7 +652,6 @@ export class GameRenderer {
         child.updateMatrix();
       }
       group.matrixAutoUpdate = false;
-      group.updateMatrix();
 
       rn = { data: note, hit: false, missed: false, mesh: group };
     } else {
@@ -676,7 +672,8 @@ export class GameRenderer {
     rn.mesh.position.set(laneX, hitY, 0.5);
     rn.mesh.scale.setScalar(0.75 + note.strength * 0.55);
     rn.mesh.visible = false;
-
+    rn.mesh.updateMatrix();
+    
     return rn;
   }
 
