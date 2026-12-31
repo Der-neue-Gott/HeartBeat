@@ -149,6 +149,7 @@ export class GameRenderer {
 
   private flashPool: THREE.Mesh[] = [];
   private flashLife: number[] = [];
+  private notePool: RenderNote[] = [];
 
   private container: HTMLElement;
   private ro: ResizeObserver;
@@ -231,7 +232,7 @@ export class GameRenderer {
       }
     } catch {}
 
-    const weakGpu = /(Adreno\s*(?:TM\s*)?(?:50[5-9]|61[0-9])|Mali-(?:4|T\d|G5[1236]|G3[12]))/i.test(gpuName);
+    const weakGpu = /(Adreno\s*(?:\(TM\)\s*|TM\s*)?(?:50[5-9]|61[0-9])|Mali-(?:4|T\d|G5[1236]|G3[12]))/i.test(gpuName);
     this.isLowQuality = forceLow || weakGpu;
 
 
@@ -481,8 +482,8 @@ export class GameRenderer {
     this.glitch = new GlitchEffect({
       delay: new THREE.Vector2(0, 0),
       duration: new THREE.Vector2(0.12, 0.3),
-      strength: new THREE.Vector2(0.08, 0.18),
-      columns: 0.04,
+      strength: new THREE.Vector2(0.06, 0.14),
+      columns: 0.025,
     });
 
     this.chroma = new ChromaticAberrationEffect({
@@ -625,38 +626,50 @@ export class GameRenderer {
 
 
   createNote(note: NoteEvent, hitY: number): RenderNote {
-    const group = new THREE.Group();
     const color = note.band === 'bass' ? 0x00f0ff : note.band === 'high' ? 0x7c00ff : 0xff00e0;
+    
 
-    // общая геометрия и материал
-    const halo = new THREE.Mesh(
-      this.noteHaloGeometry,
-      this.getNoteHaloMaterial(color)
-    );
+    let rn = this.notePool.pop();
+    if(!rn) {
+      const group = new THREE.Group();
+      // общая геометрия и материал
+      const halo = new THREE.Mesh(
+        this.noteHaloGeometry,
+        this.getNoteHaloMaterial(color)
+      );
 
-    const ring = new THREE.Mesh(
-      this.noteRingGeometry,
-      this.getNoteRingMaterial(color)
-    );
+      const ring = new THREE.Mesh(
+        this.noteRingGeometry,
+        this.getNoteRingMaterial(color)
+      );
 
-    const core = new THREE.Mesh(
-      this.noteCoreGeometry,
-      this.noteCoreMaterial
-    );
+      const core = new THREE.Mesh(
+        this.noteCoreGeometry,
+        this.noteCoreMaterial
+      );
 
-    group.add(halo, ring, core);
+      group.add(halo, ring, core);
+      rn = { data: note, hit: false, missed: false, mesh: group };
+    } else {
+      rn.data = note;
+      rn.hit = false;
+      rn.missed = false;
+
+      const [halo, ring] = rn.mesh.children as THREE.Mesh[];
+      halo.material = this.getNoteHaloMaterial(color);
+      ring.material = this.getNoteRingMaterial(color);
+    }
+
+
+    const [haloMesh] = rn.mesh.children as THREE.Mesh[];
+    if (haloMesh) haloMesh.visible = !this.isLowQuality;
 
     const laneX = LANE_X[note.lane as 0 | 1 | 2] ?? 0;
-    group.position.set(laneX, hitY, 0.5);
+    rn.mesh.position.set(laneX, hitY, 0.5);
+    rn.mesh.scale.setScalar(0.75 + note.strength * 0.55);
+    rn.mesh.visible = false;
 
-    const scale = 0.75 + note.strength * 0.55;
-    group.scale.setScalar(scale);
-    group.visible = false;
-
-    return {
-      data: note, hit: false,
-      missed: false, mesh: group,
-    };
+    return rn;
   }
 
 
@@ -668,6 +681,7 @@ export class GameRenderer {
   removeNote(rn: RenderNote) {
     this.scene.remove(rn.mesh);
     rn.mesh.visible = false;
+    this.notePool.push(rn);
   }
 
 
@@ -705,10 +719,10 @@ export class GameRenderer {
       this.fpsFrameCount++;
       const elapsed = now - this.fpsStartTime;
 
-      if (this.fpsFrameCount >= 30 && elapsed >= 1500) {
+      if (this.fpsFrameCount >= 60 && elapsed >= 2000) {
         const fps = (this.fpsFrameCount / elapsed) * 1000;
         this.fpsChecked = true;
-        if (fps < 42) this.enableLowQuality();
+        if (fps < 55) this.enableLowQuality();
       }
     }
 
@@ -832,7 +846,8 @@ export class GameRenderer {
 
       const ca = fx.glitch * 0.006 + fx.chroma * 0.009;
       this.chroma.offset.set(ca, ca);
-      if (this.chromaPass) this.chromaPass.enabled = ca > 0.0005;
+      const needGlitch = fx.glitch > 0.05;
+      if (this.chromaPass) this.chromaPass.enabled = ca > 0.0005 && !needGlitch;
       
       const pulseUniforms = this.radialPulse.uniforms;
       const uStrength = pulseUniforms.get('uStrength');
