@@ -627,7 +627,7 @@ export class GameRenderer {
 
   createNote(note: NoteEvent, hitY: number): RenderNote {
     const color = note.band === 'bass' ? 0x00f0ff : note.band === 'high' ? 0x7c00ff : 0xff00e0;
-    
+
 
     let rn = this.notePool.pop();
     if(!rn) {
@@ -649,6 +649,14 @@ export class GameRenderer {
       );
 
       group.add(halo, ring, core);
+      // дочерние объекты не двигаются относительно Group. Их локальные матрицы можно вычислить только один раз
+      for (const child of group.children) {
+        child.matrixAutoUpdate = false;
+        child.updateMatrix();
+      }
+      group.matrixAutoUpdate = false;
+      group.updateMatrix();
+
       rn = { data: note, hit: false, missed: false, mesh: group };
     } else {
       rn.data = note;

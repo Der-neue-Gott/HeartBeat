@@ -256,6 +256,7 @@ export function createGameScreen(
       const baseScale = 0.75 + rn.data.strength * 0.55;
       const proximity = Math.max(0, Math.min(1, 1 - Math.abs(p) * 0.6));
       rn.mesh.scale.setScalar(baseScale * (0.85 + proximity * 0.35));
+      rn.mesh.updateMatrix();
 
       // видимость
       rn.mesh.visible = p <= 1 && p > -0.25;
