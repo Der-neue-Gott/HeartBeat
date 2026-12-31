@@ -128,21 +128,20 @@ class RadialPulseEffect extends Effect {
 export class GameRenderer {
   public hitY = -10;
   public topY = 28;
+  public isLowQuality: boolean;
 
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private composer: EffectComposer;
-  private bloom: BloomEffect;
+  private composer: EffectComposer | null = null;
 
-  private glitch: GlitchEffect;
-  private glitchPass!: EffectPass;
-
-  private chroma: ChromaticAberrationEffect;
-  private chromaPass!: EffectPass;
-
-  private radialPulse: RadialPulseEffect;
-  private pulsePass!: EffectPass;
+  private bloom: BloomEffect | null = null;
+  private glitch: GlitchEffect | null = null;
+  private glitchPass: EffectPass | null = null;
+  private chroma: ChromaticAberrationEffect | null = null;
+  private chromaPass: EffectPass | null = null;
+  private radialPulse: RadialPulseEffect | null = null;
+  private pulsePass: EffectPass | null = null;
 
   private bgMat: THREE.ShaderMaterial;
   private hitLine: THREE.Mesh;
@@ -153,24 +152,38 @@ export class GameRenderer {
 
   private container: HTMLElement;
   private ro: ResizeObserver;
+  private onQualityChange?: (isLow: boolean) => void;
+
   private shake = 0;
   private lastW = 0;
   private lastH = 0;
   private baseCameraZ = 60;
+  private isTouchDevice: boolean;
+
+  // базовые и перевёрнутые координаты линии/спавна (для Low-режима)
+  private baseHitY = -10;
+  private baseTopY = 28;
+  private flippedHitY = 10;
+  private flippedTopY = -28;
+
+  // FPS-проверка для адаптивного переключения на слабом железе
+  private fpsStartTime = 0;
+  private fpsFrameCount = 0;
+  private fpsChecked = false;
 
   // цветовая волна фона
-  private readonly hslA = { h: 0, s: 0, l: 0 };
-  private readonly hslB = { h: 0, s: 0, l: 0 };
   private currentColorA = new THREE.Color('#00f0ff');
   private currentColorB = new THREE.Color('#ff00e0');
   private prevColorA = new THREE.Color('#00f0ff');
   private prevColorB = new THREE.Color('#ff00e0');
   private waveColor = new THREE.Color('#ffffff');
   private readonly whiteColor = new THREE.Color(1, 1, 1);
+  private readonly hslA = { h: 0, s: 0, l: 0 };
+  private readonly hslB = { h: 0, s: 0, l: 0 };
   private waveActive = false;
   private waveRadius = 3.0;
 
-  // состояния переворота
+  // состояния переворота (High: CRT-сворачивание; Low: вертикальный свап поля + фон)
   private flipMirror = false;
   private flipFold = 1;
   private flipAnimTime = -1;
@@ -179,13 +192,13 @@ export class GameRenderer {
   private pendingFlip = false;
 
 
-  // общая геометрия всех нот
+  // общая геометрия и материалы нот
+  private readonly noteHaloGeometry = new THREE.RingGeometry(1.75, 2.55, 24);
   private readonly noteRingGeometry = new THREE.RingGeometry(1.15, 1.85, 32);
   private readonly noteCoreGeometry = new THREE.CircleGeometry(0.95, 24);
 
-  // общий материал центральной части
-  private readonly noteCoreMaterial =
-  new THREE.MeshBasicMaterial({
+  // материал центральной части
+  private readonly noteCoreMaterial = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
     opacity: 0.85,
@@ -195,10 +208,33 @@ export class GameRenderer {
 
   // материалы внешних колец по цветам
   private readonly noteRingMaterials = new Map<number, THREE.MeshBasicMaterial>();
+  private readonly noteHaloMaterials = new Map<number, THREE.MeshBasicMaterial>();
 
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, onQualityChange?: (isLow: boolean) => void) {
     this.container = container;
+    this.onQualityChange = onQualityChange;
+    this.isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
+
+
+    // для теста лоу-режима, в консоли:
+    // localStorage.setItem('heartbeat_low_quality', '1')
+    const forceLow = localStorage.getItem('heartbeat_low_quality') === '1';
+    let gpuName = '';
+
+    try {
+      const probeCanvas = document.createElement('canvas');
+      const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+      if (gl) {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        if (ext) gpuName = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+      }
+    } catch {}
+
+    const weakGpu = /(Adreno\s*(?:TM\s*)?(?:50[5-9]|61[0-9])|Mali-(?:4|T\d|G5[1236]|G3[12]))/i.test(gpuName);
+    this.isLowQuality = forceLow || weakGpu;
+
+
     const canvas = document.createElement('canvas');
     canvas.className = 'game-canvas';
     container.appendChild(canvas);
@@ -206,22 +242,20 @@ export class GameRenderer {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: false,
-      powerPreference: 'high-performance',
+      powerPreference: this.isLowQuality ? 'default' : 'high-performance',
     });
 
-    // определение мобилки, оптимизация обрабатываемых px
-    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
-    const maxPixelRatio = isTouchDevice ? 1 : 2;
+    const maxPixelRatio = this.isLowQuality ? 0.7 : this.isTouchDevice ? 1 : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
 
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = this.isLowQuality ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
     this.camera.position.set(0, 0, 60);
 
 
-    // шейдерный фон
+    // фоновый шейдер
     const bgGeo = new THREE.PlaneGeometry(260, 260);
     this.bgMat = new THREE.ShaderMaterial({
       depthWrite: false,
@@ -237,6 +271,10 @@ export class GameRenderer {
         uPrevColorA: { value: this.prevColorA },
         uPrevColorB: { value: this.prevColorB },
         uWaveColor: { value: this.waveColor },
+        uLowQuality: { value: this.isLowQuality ? 1 : 0 },
+        uLowFlip: { value: 0 },
+        uFlipWarn: { value: 0 },
+        uChroma: { value: 0 },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -254,25 +292,34 @@ export class GameRenderer {
         uniform float uGlitch;
         uniform float uBassPump;
         uniform float uWaveRadius;
+        uniform float uLowQuality;
+        uniform float uLowFlip;
+        uniform float uFlipWarn;
+        uniform float uChroma;
         uniform vec3 uColorA;
         uniform vec3 uColorB;
         uniform vec3 uPrevColorA;
         uniform vec3 uPrevColorB;
         uniform vec3 uWaveColor;
 
-        vec3 paletteCol(vec2 vUv, float r, float pulse, float line, vec3 cA, vec3 cB) {
+        vec3 paletteCol(vec2 baseUv, float r, float pulse, float line, vec3 cA, vec3 cB) {
           vec3 col = mix(
             vec3(0.012, 0.004, 0.04) + cA * 0.03,
             vec3(0.03, 0.008, 0.09) + cB * 0.07,
             1.0 - clamp(r, 0.0, 1.0)
           );
-          col += line * mix(cA, cB, vUv.y) * (0.08 + uEnergy * 0.18);
+          col += line * mix(cA, cB, baseUv.y) * (0.08 + uEnergy * 0.18);
           col += (cA * 0.25 + cB * 0.15) * exp(-r * 2.8) * (0.32 + pulse * 0.35 + uEnergy * 0.3);
           return col;
         }
 
         void main() {
-          vec2 uv = vUv * 2.0 - 1.0;
+          vec2 baseUv = vUv;
+          if (uLowQuality > 0.5 && uLowFlip > 0.5) {
+            baseUv.y = 1.0 - baseUv.y;
+          }
+
+          vec2 uv = baseUv * 2.0 - 1.0;
           uv.x *= 1.25;
           float r0 = length(uv);
 
@@ -286,8 +333,10 @@ export class GameRenderer {
 
           float pulse = 0.5 + 0.5 * sin(uBeat * 6.28318);
 
-          vec3 newCol = paletteCol(vUv, r, pulse, line, uColorA, uColorB);
-          vec3 oldCol = (uWaveRadius < 2.4) ? paletteCol(vUv, r, pulse, line, uPrevColorA, uPrevColorB) : newCol;
+          vec3 newCol = paletteCol(baseUv, r, pulse, line, uColorA, uColorB);
+          vec3 oldCol = (uWaveRadius < 2.4)
+            ? paletteCol(baseUv, r, pulse, line, uPrevColorA, uPrevColorB)
+            : newCol;
 
           float behind = uWaveRadius < 2.4
             ? 1.0 - smoothstep(uWaveRadius - 0.16, uWaveRadius + 0.16, r0)
@@ -302,8 +351,20 @@ export class GameRenderer {
           }
 
           if (uGlitch > 0.01) {
-            float slice = step(0.92, fract(sin(floor(vUv.y * 40.0) * 12.9898 + uTime * 5.0) * 43758.5));
+            float slice = step(0.92, fract(sin(floor(baseUv.y * 40.0) * 12.9898 + uTime * 5.0) * 43758.5));
             col += vec3(slice * uGlitch) * (uColorA + uColorB) * 0.5;
+          }
+
+          if (uLowQuality > 0.5) {
+            if (uFlipWarn > 0.001) {
+              float edge = smoothstep(0.35, 0.5, abs(baseUv.y - 0.5));
+              float pulseW = 0.6 + 0.4 * sin(uTime * 18.0);
+              col += (uColorA * 0.6 + uColorB * 0.4) * edge * uFlipWarn * pulseW * 0.6;
+            }
+            if (uChroma > 0.05) {
+              col.r += sin(baseUv.y * 90.0 + uTime * 35.0) * uChroma * 0.1;
+              col.b += sin(baseUv.y * 90.0 - uTime * 35.0) * uChroma * 0.1;
+            }
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -327,7 +388,6 @@ export class GameRenderer {
         depthWrite: false,
       })
     );
-
     this.hitLine.position.set(0, this.hitY, 0);
     this.scene.add(this.hitLine);
 
@@ -345,7 +405,6 @@ export class GameRenderer {
           side: THREE.DoubleSide,
         })
       );
-
       marker.position.set(x, this.hitY, 0.2);
       this.scene.add(marker);
       this.laneMarkers.push(marker);
@@ -365,22 +424,55 @@ export class GameRenderer {
           side: THREE.DoubleSide,
         })
       );
-
       m.position.set(0, this.hitY, 2);
       m.visible = false;
-
       this.scene.add(m);
       this.flashPool.push(m);
       this.flashLife.push(0);
     }
 
+    if (!this.isLowQuality) this.initPostProcessing();
+    this.resize(true);
 
-    // постобработка
+    // прогрев шейдеров и материалов в high-режиме
+    if (this.composer && this.glitchPass) {
+      const warmColors = [0x00f0ff, 0xff00e0, 0x7c00ff];
+      const warmGroups: THREE.Group[] = [];
+
+      for (const color of warmColors) {
+        const g = new THREE.Group();
+        g.add(
+          new THREE.Mesh(this.noteHaloGeometry, this.getNoteHaloMaterial(color)),
+          new THREE.Mesh(this.noteRingGeometry, this.getNoteRingMaterial(color)),
+          new THREE.Mesh(this.noteCoreGeometry, this.noteCoreMaterial)
+        );
+        g.position.set(0, this.hitY, 0.5);
+        this.scene.add(g);
+        warmGroups.push(g);
+      }
+
+      for (const m of this.flashPool) m.visible = true;
+
+      this.glitchPass.enabled = true;
+      this.composer.render();
+      this.glitchPass.enabled = false;
+
+      for (const m of this.flashPool) m.visible = false;
+      for (const g of warmGroups) this.scene.remove(g);
+    }
+
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(container);
+  }
+
+
+  // постобработка
+  private initPostProcessing() {
     this.composer = new EffectComposer(this.renderer);
 
     this.bloom = new BloomEffect({
-      mipmapBlur: !isTouchDevice,
-      levels: isTouchDevice ? 3 : 5,
+      mipmapBlur: true,
+      levels: this.isTouchDevice ? 3 : 5,
       luminanceThreshold: 0.2,
       luminanceSmoothing: 0.85,
       intensity: 1.65,
@@ -400,14 +492,13 @@ export class GameRenderer {
     });
 
     this.radialPulse = new RadialPulseEffect();
-
     const vignette = new VignetteEffect({ darkness: 0.5, offset: 0.35 });
+
     const noise = new NoiseEffect({ premultiply: true, blendFunction: BlendFunction.OVERLAY, });
     noise.blendMode.opacity.value = 0.06;
 
-
     // convolution-совместимые эффекты (bloom, chroma, vignette, noise)
-    const mainEffects = isTouchDevice ? [this.bloom, vignette] : [this.bloom, vignette, noise];
+    const mainEffects = this.isTouchDevice ? [this.bloom, vignette] : [this.bloom, vignette, noise];
     const mainPass = new EffectPass(this.camera, ...mainEffects);
     this.chromaPass = new EffectPass(this.camera, this.chroma);
     this.chromaPass.enabled = false;
@@ -423,41 +514,52 @@ export class GameRenderer {
     this.composer.addPass(this.chromaPass);
     this.composer.addPass(this.glitchPass);
     this.composer.addPass(this.pulsePass);
-
-    this.resize();
-
-
-    // прогрев материалов нот и вспышек + glitchpass до начала трека
-    const warmColors = [0x00f0ff, 0xff00e0, 0x7c00ff];
-    const warmGroups: THREE.Group[] = [];
-
-    for (const color of warmColors) {
-      const g = new THREE.Group();
-      g.add(
-        new THREE.Mesh(this.noteRingGeometry, this.getNoteRingMaterial(color)),
-        new THREE.Mesh(this.noteCoreGeometry, this.noteCoreMaterial)
-      );
-      g.position.set(0, this.hitY, 0.5);
-      this.scene.add(g);
-      warmGroups.push(g);
-    }
-
-    for (const m of this.flashPool) m.visible = true;
-
-    this.glitchPass.enabled = true;
-    this.composer.render();
-    this.glitchPass.enabled = false;
-
-    for (const m of this.flashPool) m.visible = false;
-    for (const g of warmGroups) this.scene.remove(g);
-
-
-    this.ro = new ResizeObserver(() => this.resize());
-    this.ro.observe(container);
   }
 
 
-  // метод получения материала
+  private enableLowQuality() {
+    if (this.isLowQuality) return;
+    this.isLowQuality = true;
+
+    if (this.glitchPass) this.glitchPass.enabled = false;
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+    }
+
+    this.bloom = null;
+    this.glitch = null;
+    this.chroma = null;
+    this.radialPulse = null;
+    this.glitchPass = null;
+    this.chromaPass = null;
+    this.pulsePass = null;
+
+    this.bgMat.uniforms.uLowQuality.value = 1;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.7));
+
+    this.applyPlayfieldY();
+    this.resize(true);
+    this.onQualityChange?.(true);
+  }
+
+
+  private applyPlayfieldY() {
+    if (this.isLowQuality && this.flipMirror) {
+      this.hitY = this.flippedHitY;
+      this.topY = this.flippedTopY;
+    } else {
+      this.hitY = this.baseHitY;
+      this.topY = this.baseTopY;
+    }
+
+    this.hitLine.position.y = this.hitY;
+    for (const m of this.laneMarkers) m.position.y = this.hitY;
+    for (const f of this.flashPool) f.position.y = this.hitY;
+  }
+
+
   private getNoteRingMaterial(color: number): THREE.MeshBasicMaterial {
     let material = this.noteRingMaterials.get(color);
 
@@ -472,6 +574,25 @@ export class GameRenderer {
       });
 
       this.noteRingMaterials.set(color, material);
+    }
+
+    return material;
+  }
+
+
+  private getNoteHaloMaterial(color: number): THREE.MeshBasicMaterial {
+    let material = this.noteHaloMaterials.get(color);
+
+    if (!material) {
+      material = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.noteHaloMaterials.set(color, material);
     }
 
     return material;
@@ -508,6 +629,11 @@ export class GameRenderer {
     const color = note.band === 'bass' ? 0x00f0ff : note.band === 'high' ? 0x7c00ff : 0xff00e0;
 
     // общая геометрия и материал
+    const halo = new THREE.Mesh(
+      this.noteHaloGeometry,
+      this.getNoteHaloMaterial(color)
+    );
+
     const ring = new THREE.Mesh(
       this.noteRingGeometry,
       this.getNoteRingMaterial(color)
@@ -518,14 +644,13 @@ export class GameRenderer {
       this.noteCoreMaterial
     );
 
-    group.add(ring, core);
+    group.add(halo, ring, core);
 
     const laneX = LANE_X[note.lane as 0 | 1 | 2] ?? 0;
     group.position.set(laneX, hitY, 0.5);
 
     const scale = 0.75 + note.strength * 0.55;
     group.scale.setScalar(scale);
-
     group.visible = false;
 
     return {
@@ -552,7 +677,7 @@ export class GameRenderer {
 
     const mesh = this.flashPool[idx];
 
-    mesh.position.x = LANE_X[lane as 0 | 1 | 2] ?? 0;;
+    mesh.position.x = LANE_X[lane as 0 | 1 | 2] ?? 0;
     (mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
     (mesh.material as THREE.MeshBasicMaterial).opacity = 1;
     mesh.scale.setScalar(1);
@@ -573,6 +698,21 @@ export class GameRenderer {
     dt: number,
     fx: RenderFx
   ) {
+    // адаптивная страховка: если в High-режиме FPS < 42 после пары сек, уходим в Low-режим
+    if (!this.isLowQuality && !this.fpsChecked) {
+      const now = performance.now();
+      if (this.fpsStartTime === 0) this.fpsStartTime = now;
+      this.fpsFrameCount++;
+      const elapsed = now - this.fpsStartTime;
+
+      if (this.fpsFrameCount >= 30 && elapsed >= 1500) {
+        const fps = (this.fpsFrameCount / elapsed) * 1000;
+        this.fpsChecked = true;
+        if (fps < 42) this.enableLowQuality();
+      }
+    }
+
+
     // цветовая волна
     if (this.waveActive) {
       this.waveRadius += dt * 4.2;
@@ -584,51 +724,62 @@ export class GameRenderer {
     }
 
 
-    // плавный CRT-переворот: сжатие в луч - смена зеркала - разлёт
-    if (fx.flip !== this.targetFlip) {
-      this.targetFlip = fx.flip;
-      this.pendingFlip = fx.flip;
-      if (this.flipAnimTime < 0) {
-        this.flipAnimTime = 0;
-        this.flipPhase = 'collapse';
+    // переворот
+    if (this.isLowQuality) {
+      if (fx.flip !== this.flipMirror) {
+        this.flipMirror = fx.flip;
+        this.applyPlayfieldY();
+        this.triggerColorWave();
+        this.shakeCamera(1.8);
       }
-    }
-
-    let fold = 1;
-    if (this.flipAnimTime >= 0) {
-      this.flipAnimTime += dt;
-      if (this.flipPhase === 'collapse') {
-        const dur = 0.22;
-        const t = Math.min(1, this.flipAnimTime / dur);
-        fold = 1 - t * t;
-
-        if (t >= 1) {
-          this.flipMirror = this.pendingFlip;
-          this.triggerColorWave();
-          this.shakeCamera(1.8);
-          this.flipPhase = 'expand';
+      this.flipFold = 1;
+    } else {
+      // плавный CRT-переворот: сжатие в луч - смена зеркала - разлёт
+      if (fx.flip !== this.targetFlip) {
+        this.targetFlip = fx.flip;
+        this.pendingFlip = fx.flip;
+        if (this.flipAnimTime < 0) {
           this.flipAnimTime = 0;
-          fold = 0;
+          this.flipPhase = 'collapse';
         }
-      } else {
-        const dur = 0.28;
-        const t = Math.min(1, this.flipAnimTime / dur);
-        fold = 1 - Math.pow(1 - t, 3);
-        if (t >= 1) {
-          this.flipAnimTime = -1;
-          fold = 1;
+      }
 
-          if (this.pendingFlip !== this.targetFlip) {
+      let fold = 1;
+      if (this.flipAnimTime >= 0) {
+        this.flipAnimTime += dt;
+        if (this.flipPhase === 'collapse') {
+          const dur = 0.22;
+          const t = Math.min(1, this.flipAnimTime / dur);
+          fold = 1 - t * t;
+
+          if (t >= 1) {
+            this.flipMirror = this.pendingFlip;
+            this.triggerColorWave();
+            this.shakeCamera(1.8);
+            this.flipPhase = 'expand';
             this.flipAnimTime = 0;
-            this.flipPhase = 'collapse';
+            fold = 0;
+          }
+        } else {
+          const dur = 0.28;
+          const t = Math.min(1, this.flipAnimTime / dur);
+          fold = 1 - Math.pow(1 - t, 3);
+          if (t >= 1) {
+            this.flipAnimTime = -1;
+            fold = 1;
+
+            if (this.pendingFlip !== this.targetFlip) {
+              this.flipAnimTime = 0;
+              this.flipPhase = 'collapse';
+            }
           }
         }
+      } else if (fx.flipWarn > 0.01) {
+        const pulse = 0.5 + 0.5 * Math.sin(beat * Math.PI * 2);
+        fold = 1 - fx.flipWarn * (0.06 + 0.04 * pulse);
       }
-    } else if (fx.flipWarn > 0.01) {
-      const pulse = 0.5 + 0.5 * Math.sin(beat * Math.PI * 2);
-      fold = 1 - fx.flipWarn * (0.06 + 0.04 * pulse);
+      this.flipFold = fold;
     }
-    this.flipFold = fold;
 
 
     const u = this.bgMat.uniforms;
@@ -643,39 +794,65 @@ export class GameRenderer {
     u.uColorA.value.copy(this.currentColorA);
     u.uColorB.value.copy(this.currentColorB);
     u.uWaveColor.value.copy(this.waveColor);
+    u.uLowQuality.value = this.isLowQuality ? 1 : 0;
+    u.uLowFlip.value = this.flipMirror ? 1 : 0;
+    u.uFlipWarn.value = fx.flipWarn;
+    u.uChroma.value = this.isLowQuality ? fx.chroma : 0;
 
 
-    // пульсация кольца и линии
+    // пульсация маркеров дорожек + лёгкий RGB-разъезд в Low-режиме
     const pulse = 1 + Math.sin(beat * Math.PI * 2) * 0.12;
-    for (const m of this.laneMarkers) {
-      m.scale.setScalar(pulse * (1 + fx.bassPump * 0.18));
+    const markerScale = pulse * (1 + fx.bassPump * 0.18 + fx.radialBlur * 0.12);
+    
+    for (let i = 0; i < this.laneMarkers.length; i++) {
+      const m = this.laneMarkers[i];
+      m.scale.setScalar(markerScale);
+
+      if (this.isLowQuality) {
+        const split = fx.glitch * 1.4 + fx.chroma * 1.0;
+        const jitter = split > 0.02 ? (i % 2 === 0 ? split : -split) : 0;
+        m.position.x = LANE_X[i] + jitter;
+      } else m.position.x = LANE_X[i];
     }
-    
-    this.bloom.intensity = 1.55 + Math.sin(beat * Math.PI * 2) * 0.25 + energy * 0.5 + fx.chroma * 0.35;
 
-    const ca = fx.glitch * 0.006 + fx.chroma * 0.009;
-    this.chroma.offset.set(ca, ca);
-    this.chromaPass.enabled = ca > 0.0005;
-
-    
-    const pulseUniforms = this.radialPulse.uniforms;
-    const uStrength = pulseUniforms.get('uStrength');
-    if (uStrength) uStrength.value = fx.radialBlur;
-
-    const uFold = pulseUniforms.get('uFlipFold');
-    if (uFold) uFold.value = this.flipFold;
-
-    const uMirror = pulseUniforms.get('uFlipMirror');
-    if (uMirror) uMirror.value = this.flipMirror ? 1 : 0;
-
-    const uWarn = pulseUniforms.get('uFlipWarn');
-    if (uWarn) uWarn.value = fx.flipWarn;
-
-    const uTime = pulseUniforms.get('uTime');
-    if (uTime) uTime.value = timeSec;
+    if (this.isLowQuality) {
+      const lineSplit = fx.glitch * 1.8 + fx.chroma * 0.8;
+      this.hitLine.position.x =
+        lineSplit > 0.02 ? (Math.random() - 0.5) * lineSplit : 0;
+      this.hitLine.scale.x = 1 + fx.radialBlur * 0.08;
+    } else {
+      this.hitLine.position.x = 0;
+      this.hitLine.scale.x = 1;
+    }
 
 
-    // вспышки
+    // обновление composer-эффектов в high-режиме
+    if (!this.isLowQuality && this.bloom && this.chroma && this.radialPulse) {
+      this.bloom.intensity = 1.55 + Math.sin(beat * Math.PI * 2) * 0.25 + energy * 0.5 + fx.chroma * 0.35;
+
+      const ca = fx.glitch * 0.006 + fx.chroma * 0.009;
+      this.chroma.offset.set(ca, ca);
+      if (this.chromaPass) this.chromaPass.enabled = ca > 0.0005;
+      
+      const pulseUniforms = this.radialPulse.uniforms;
+      const uStrength = pulseUniforms.get('uStrength');
+      if (uStrength) uStrength.value = fx.radialBlur;
+
+      const uFold = pulseUniforms.get('uFlipFold');
+      if (uFold) uFold.value = this.flipFold;
+
+      const uMirror = pulseUniforms.get('uFlipMirror');
+      if (uMirror) uMirror.value = this.flipMirror ? 1 : 0;
+
+      const uWarn = pulseUniforms.get('uFlipWarn');
+      if (uWarn) uWarn.value = fx.flipWarn;
+
+      const uTime = pulseUniforms.get('uTime');
+      if (uTime) uTime.value = timeSec;
+    }
+
+
+    // вспышки попаданий
     for (let i = 0; i < this.flashPool.length; i++) {
       if (this.flashLife[i] > 0) {
         this.flashLife[i] = Math.max(0, this.flashLife[i] - dt * 4.5);
@@ -689,7 +866,31 @@ export class GameRenderer {
     }
 
 
-    // тряска камеры + басовый зум камеры
+    // тряска + басовый зум камеры
+    if (this.isLowQuality) {
+      const totalShake =
+        this.shake +
+        fx.bassPump * 0.6 +
+        fx.radialBlur * 1.1 +
+        fx.flipWarn * 0.8 +
+        fx.glitch * 1.2 +
+        fx.chroma * 0.9;
+      
+      if (totalShake > 0.001) {
+        this.shake *= Math.pow(0.001, dt);
+        this.camera.position.x = (Math.random() - 0.5) * totalShake;
+        this.camera.position.y = (Math.random() - 0.5) * totalShake;
+      } else {
+        this.camera.position.x = 0;
+        this.camera.position.y = 0;
+        this.shake = 0;
+      }
+
+      this.camera.position.z = this.baseCameraZ - (fx.bassPump * 5.0 + fx.radialBlur * 11.0 + fx.flipWarn * 7.0);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
     const totalShake = this.shake + fx.bassPump * 0.6;
     if (totalShake > 0.001) {
       this.shake *= Math.pow(0.001, dt);
@@ -702,18 +903,17 @@ export class GameRenderer {
     }
     this.camera.position.z = this.baseCameraZ - fx.bassPump * 5.0;
 
-    // glitch работает только во время модификатора
-    this.glitchPass.enabled = fx.glitch > 0.05;
-
-    this.composer.render();
+    if (this.glitchPass) this.glitchPass.enabled = fx.glitch > 0.05;
+    this.composer?.render();
   }
 
 
-  private resize() {
+  private resize(force = false) {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
 
     if (
+      !force &&
       this.lastW > 0 &&
       Math.abs(w - this.lastW) <= 4 &&
       Math.abs(h - this.lastH) <= 100
@@ -722,12 +922,11 @@ export class GameRenderer {
     this.lastW = w;
     this.lastH = h;
     this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
+    if (this.composer) this.composer.setSize(w, h);
 
     const aspect = w / h;
     this.camera.aspect = aspect;
 
-    // нужно, чтобы по горизонтали всегда было видно минимум ±32 мировых единицы
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const requiredHalfWidth = 32;
     const zByWidth = requiredHalfWidth / (aspect * Math.tan(fovRad / 2));
@@ -736,22 +935,25 @@ export class GameRenderer {
     this.camera.position.z = z;
 
     const halfH = z * Math.tan(fovRad / 2);
-    this.hitY = -halfH * 0.68; // линия попадания ближе к низу (16% от нижнего края)
-    this.topY = halfH * 0.85;  // спавн нот у самого верха (7.5% от верхнего края)
 
-    this.hitLine.position.y = this.hitY;
-    for (const m of this.laneMarkers) m.position.y = this.hitY;
-    for (const f of this.flashPool) f.position.y = this.hitY;
+    this.baseHitY = -halfH * 0.68;
+    this.baseTopY = halfH * 0.85;
+    this.flippedHitY = halfH * 0.68;
+    this.flippedTopY = -halfH * 0.85;
 
+    this.applyPlayfieldY();
     this.camera.updateProjectionMatrix();
   }
 
 
   dispose() {
     this.ro.disconnect();
-    this.composer.dispose();
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+    }
 
-    // общие ресурсы нот
+    this.noteHaloGeometry.dispose();
     this.noteRingGeometry.dispose();
     this.noteCoreGeometry.dispose();
     this.noteCoreMaterial.dispose();
@@ -760,7 +962,12 @@ export class GameRenderer {
       material.dispose();
     }
 
+    for (const material of this.noteHaloMaterials.values()) {
+      material.dispose();
+    }
+
     this.noteRingMaterials.clear();
+    this.noteHaloMaterials.clear();
 
     this.renderer.dispose();
     this.renderer.domElement.remove();

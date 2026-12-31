@@ -23,6 +23,9 @@ export function createGameScreen(
       <div class="hud-item">COMBO <b id="hud-combo">0</b></div>
       <div class="hud-item">BPM <b>${track.analysis.bpm}</b></div>
     </div>
+    <div class="low-quality-badge" id="low-quality-badge">
+      Активен режим низких настроек
+    </div>
     <div class="hit-feedback" id="hit-feedback"></div>
     <div class="game-hint">ЛЕВО (A) / ЦЕНТР (S) / ПРАВО (D)</div>
     <button class="neon-btn game-exit" id="game-exit">ВЫХОД</button>
@@ -32,8 +35,13 @@ export function createGameScreen(
   const scoreEl = root.querySelector<HTMLDivElement>('#hud-score')!;
   const comboEl = root.querySelector<HTMLDivElement>('#hud-combo')!;
   const feedbackEl = root.querySelector<HTMLDivElement>('#hit-feedback')!;
+  const lowBadgeEl = root.querySelector<HTMLDivElement>('#low-quality-badge')!;
 
-  const renderer = new GameRenderer(mount);
+  const renderer = new GameRenderer(mount, (isLow) => {
+    lowBadgeEl.classList.toggle('visible', isLow);
+  });
+  if (renderer.isLowQuality) lowBadgeEl.classList.add('visible');
+
   const clock = new AudioClock(track.ctx);
   const mods = new ModifierScheduler();
 

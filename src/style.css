@@ -272,3 +272,25 @@ html, body, #app {
   padding: 8px 14px;
   font-size: 10px;
 }
+
+.low-quality-badge {
+  position: absolute;
+  top: calc(40px + env(safe-area-inset-top, 0px));
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 0, 224, 0.45);
+  border-radius: 6px;
+  background: rgba(10, 4, 24, 0.65);
+  color: #ff88f0;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.low-quality-badge.visible {
+  opacity: 0.9;
+}
