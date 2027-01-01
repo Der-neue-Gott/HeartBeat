@@ -37,9 +37,10 @@ export function createGameScreen(
   const feedbackEl = root.querySelector<HTMLDivElement>('#hit-feedback')!;
   const lowBadgeEl = root.querySelector<HTMLDivElement>('#low-quality-badge')!;
 
-  const renderer = new GameRenderer(mount, (isLow) => {
-    lowBadgeEl.classList.toggle('visible', isLow);
-  });
+  // const renderer = new GameRenderer(mount, (isLow) => {
+  //   lowBadgeEl.classList.toggle('visible', isLow);
+  // });
+  const renderer = new GameRenderer(mount);
   if (renderer.isLowQuality) lowBadgeEl.classList.add('visible');
 
   const clock = new AudioClock(track.ctx);
