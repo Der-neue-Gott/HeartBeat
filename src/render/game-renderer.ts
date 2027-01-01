@@ -419,7 +419,7 @@ export class GameRenderer {
     this.resize(true);
 
     // прогрев шейдеров и материалов в high-режиме
-    if (this.composer && this.glitchPass) {
+    if (this.composer && this.glitchPass && this.chromaPass) {
       const warmColors = [0x00f0ff, 0xff00e0, 0x7c00ff];
       const warmGroups: THREE.Group[] = [];
 
@@ -437,8 +437,10 @@ export class GameRenderer {
 
       for (const m of this.flashPool) m.visible = true;
 
+      this.chromaPass.enabled = true;
       this.glitchPass.enabled = true;
       this.composer.render();
+      this.chromaPass.enabled = false;
       this.glitchPass.enabled = false;
 
       for (const m of this.flashPool) m.visible = false;
@@ -910,6 +912,29 @@ export class GameRenderer {
     this.camera.position.z = this.baseCameraZ - fx.bassPump * 5.0;
 
     if (this.glitchPass) this.glitchPass.enabled = fx.glitch > 0.05;
+
+
+    const needPulse =
+      fx.radialBlur > 0.001 ||
+      fx.flipWarn > 0.001 ||
+      this.flipMirror ||
+      this.flipAnimTime >= 0 ||
+      this.flipFold < 0.999;
+
+    if (this.pulsePass) this.pulsePass.enabled = needPulse;
+
+    const passes = this.composer?.passes;
+    if (passes) {
+      let lastEnabled = 0;
+      for (let i = 0; i < passes.length; i++) {
+        if (passes[i].enabled) lastEnabled = i;
+      }
+      for (let i = 0; i < passes.length; i++) {
+        passes[i].renderToScreen = i === lastEnabled;
+      }
+    }
+
+
     this.composer?.render();
   }
 
