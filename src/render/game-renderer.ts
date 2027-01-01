@@ -153,7 +153,7 @@ export class GameRenderer {
 
   private container: HTMLElement;
   private ro: ResizeObserver;
-  private onQualityChange?: (isLow: boolean) => void;
+  // private onQualityChange?: (isLow: boolean) => void;
 
   private shake = 0;
   private lastW = 0;
@@ -168,9 +168,9 @@ export class GameRenderer {
   private flippedTopY = -28;
 
   // FPS-проверка для адаптивного переключения на слабом железе
-  private fpsStartTime = 0;
-  private fpsFrameCount = 0;
-  private fpsChecked = false;
+  // private fpsStartTime = 0;
+  // private fpsFrameCount = 0;
+  // private fpsChecked = false;
 
   // цветовая волна фона
   private currentColorA = new THREE.Color('#00f0ff');
@@ -212,28 +212,14 @@ export class GameRenderer {
   private readonly noteHaloMaterials = new Map<number, THREE.MeshBasicMaterial>();
 
 
-  constructor(container: HTMLElement, onQualityChange?: (isLow: boolean) => void) {
+  // constructor(container: HTMLElement, onQualityChange?: (isLow: boolean) => void) {
+  constructor(container: HTMLElement) {
     this.container = container;
-    this.onQualityChange = onQualityChange;
+    // this.onQualityChange = onQualityChange;
     this.isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
-
-
     // для теста лоу-режима, в консоли:
     // localStorage.setItem('heartbeat_low_quality', '1')
-    const forceLow = localStorage.getItem('heartbeat_low_quality') === '1';
-    let gpuName = '';
-
-    try {
-      const probeCanvas = document.createElement('canvas');
-      const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-      if (gl) {
-        const ext = gl.getExtension('WEBGL_debug_renderer_info');
-        if (ext) gpuName = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
-      }
-    } catch {}
-
-    const weakGpu = /(Adreno\s*(?:\(TM\)\s*|TM\s*)?(?:50[5-9]|61[0-9])|Mali-(?:4|T\d|G5[1236]|G3[12]))/i.test(gpuName);
-    this.isLowQuality = forceLow || weakGpu;
+    this.isLowQuality = localStorage.getItem('heartbeat_low_quality') === '1';
 
 
     const canvas = document.createElement('canvas');
@@ -515,32 +501,32 @@ export class GameRenderer {
   }
 
 
-  private enableLowQuality() {
-    if (this.isLowQuality) return;
-    this.isLowQuality = true;
+  // private enableLowQuality() {
+  //   if (this.isLowQuality) return;
+  //   this.isLowQuality = true;
 
-    if (this.glitchPass) this.glitchPass.enabled = false;
-    if (this.composer) {
-      this.composer.dispose();
-      this.composer = null;
-    }
+  //   if (this.glitchPass) this.glitchPass.enabled = false;
+  //   if (this.composer) {
+  //     this.composer.dispose();
+  //     this.composer = null;
+  //   }
 
-    this.bloom = null;
-    this.glitch = null;
-    this.chroma = null;
-    this.radialPulse = null;
-    this.glitchPass = null;
-    this.chromaPass = null;
-    this.pulsePass = null;
+  //   this.bloom = null;
+  //   this.glitch = null;
+  //   this.chroma = null;
+  //   this.radialPulse = null;
+  //   this.glitchPass = null;
+  //   this.chromaPass = null;
+  //   this.pulsePass = null;
 
-    this.bgMat.uniforms.uLowQuality.value = 1;
-    this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
+  //   this.bgMat.uniforms.uLowQuality.value = 1;
+  //   this.renderer.toneMapping = THREE.NoToneMapping;
+  //   this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
 
-    this.applyPlayfieldY();
-    this.resize(true);
-    this.onQualityChange?.(true);
-  }
+  //   this.applyPlayfieldY();
+  //   this.resize(true);
+  //   this.onQualityChange?.(true);
+  // }
 
 
   private applyPlayfieldY() {
@@ -666,7 +652,7 @@ export class GameRenderer {
 
 
     const [haloMesh] = rn.mesh.children as THREE.Mesh[];
-    if (haloMesh) haloMesh.visible = !this.isLowQuality;
+    if (haloMesh) haloMesh.visible = this.isLowQuality;
 
     const laneX = LANE_X[note.lane as 0 | 1 | 2] ?? 0;
     rn.mesh.position.set(laneX, hitY, 0.5);
@@ -717,19 +703,19 @@ export class GameRenderer {
     dt: number,
     fx: RenderFx
   ) {
-    // адаптивная страховка: если в High-режиме FPS < 42 после пары сек, уходим в Low-режим
-    if (!this.isLowQuality && !this.fpsChecked) {
-      const now = performance.now();
-      if (this.fpsStartTime === 0) this.fpsStartTime = now;
-      this.fpsFrameCount++;
-      const elapsed = now - this.fpsStartTime;
+    // // адаптивная страховка: если в High-режиме FPS < 42 после пары сек, уходим в Low-режим
+    // if (!this.isLowQuality && !this.fpsChecked) {
+    //   const now = performance.now();
+    //   if (this.fpsStartTime === 0) this.fpsStartTime = now;
+    //   this.fpsFrameCount++;
+    //   const elapsed = now - this.fpsStartTime;
 
-      if (this.fpsFrameCount >= 60 && elapsed >= 2000) {
-        const fps = (this.fpsFrameCount / elapsed) * 1000;
-        this.fpsChecked = true;
-        if (fps < 55) this.enableLowQuality();
-      }
-    }
+    //   if (this.fpsFrameCount >= 60 && elapsed >= 2000) {
+    //     const fps = (this.fpsFrameCount / elapsed) * 1000;
+    //     this.fpsChecked = true;
+    //     if (fps < 55) this.enableLowQuality();
+    //   }
+    // }
 
 
     // цветовая волна
